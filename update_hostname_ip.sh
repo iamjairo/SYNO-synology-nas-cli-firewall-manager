@@ -1,112 +1,130 @@
 #!/bin/bash
 
-# Ce script vérifie si l'IP associée à un hostname a changé
-# et met à jour le firewall en conséquence
+# This script checks if the IP associated with a hostname has changed
+# and updates the firewall accordingly
 # Usage: ./update_hostname_ip.sh [hostname]
+
+# Load configuration and language files
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+
+if [ -f "$SCRIPT_DIR/config.sh" ]; then
+    source "$SCRIPT_DIR/config.sh"
+else
+    # Default language if config doesn't exist
+    LANG="en"
+fi
+
+# Load the appropriate language file
+if [ "$LANG" = "en" ]; then
+    if [ -f "$SCRIPT_DIR/lang/en.sh" ]; then
+        source "$SCRIPT_DIR/lang/en.sh"
+    fi
+else
+    if [ -f "$SCRIPT_DIR/lang/fr.sh" ]; then
+        source "$SCRIPT_DIR/lang/fr.sh"
+    fi
+fi
 
 # Configuration
 DEFAULT_HOSTNAME="myhome.ddns.net"
-HOSTNAME=${1:-$DEFAULT_HOSTNAME}  # Utilise le paramètre s'il est fourni, sinon la valeur par défaut
+HOSTNAME=${1:-$DEFAULT_HOSTNAME}  # Use the parameter if provided, otherwise the default value
 
-# Utiliser un fichier d'historique spécifique à chaque hostname
-# et le stocker dans un répertoire plus permanent
+# Use a history file specific to each hostname
+# and store it in a more permanent location
 HISTORY_DIR="/volume1/homes/$(whoami)/firewall_history"
-IP_HISTORY_FILE="$HISTORY_DIR/${HOSTNAME//./_}.history"  # Remplacer les points par des underscores
+IP_HISTORY_FILE="$HISTORY_DIR/${HOSTNAME//./_}.history"  # Replace dots with underscores
 
-SCRIPT_DIR="$(dirname "$0")"
-
-# Ajouter un timestamp au début de l'exécution
+# Add a timestamp at the beginning of execution
 echo "======================================================"
-echo "Exécution du $(date +'%Y-%m-%d %H:%M:%S')"
+echo "$(printf "$UPDATE_HOST_EXECUTION" "$(date +'%Y-%m-%d %H:%M:%S')")"
 echo "======================================================"
 
-# Créer le répertoire d'historique s'il n'existe pas
+# Create the history directory if it doesn't exist
 if [ ! -d "$HISTORY_DIR" ]; then
-    echo "Création du répertoire d'historique $HISTORY_DIR..."
+    echo "$(printf "$UPDATE_HOST_CREATE_DIR" "$HISTORY_DIR")"
     mkdir -p "$HISTORY_DIR"
-    chmod 700 "$HISTORY_DIR"  # Sécuriser le répertoire
+    chmod 700 "$HISTORY_DIR"  # Secure the directory
 fi
 
-# Vérifier si le script d'ajout et de suppression sont présents
+# Check if the add and remove scripts are present
 if [ ! -f "$SCRIPT_DIR/add_firewall_ip.sh" ] || [ ! -f "$SCRIPT_DIR/remove_firewall_ip.sh" ]; then
-    echo "Erreur: Les scripts add_firewall_ip.sh et remove_firewall_ip.sh doivent être dans le même répertoire"
+    echo "$UPDATE_HOST_ERROR_SCRIPTS"
     exit 1
 fi
 
-# Rendre les scripts exécutables si nécessaire
+# Make the scripts executable if necessary
 chmod +x "$SCRIPT_DIR/add_firewall_ip.sh" "$SCRIPT_DIR/remove_firewall_ip.sh"
 
-# Obtenir l'adresse IP actuelle associée au hostname
-echo "Résolution du hostname $HOSTNAME..."
+# Get the current IP address associated with the hostname
+echo "$(printf "$UPDATE_HOST_RESOLVING" "$HOSTNAME")"
 CURRENT_IP=""
 
-
-# Essayer plusieurs méthodes de résolution DNS
-# 1. Méthode ping (fonctionne sur la plupart des systèmes)
+# Try several DNS resolution methods
+# 1. Ping method (works on most systems)
 if [ -z "$CURRENT_IP" ]; then
     CURRENT_IP=$(ping -c 1 $HOSTNAME 2>/dev/null | grep -oE "\b([0-9]{1,3}\.){3}[0-9]{1,3}\b" | head -1)
 fi
 
-# 2. Méthode host
+# 2. Host method
 if [ -z "$CURRENT_IP" ] && command -v host >/dev/null 2>&1; then
     CURRENT_IP=$(host $HOSTNAME 2>/dev/null | grep 'has address' | awk '{print $4}')
 fi
 
-# 3. Méthode nslookup
+# 3. Nslookup method
 if [ -z "$CURRENT_IP" ] && command -v nslookup >/dev/null 2>&1; then
     CURRENT_IP=$(nslookup $HOSTNAME 2>/dev/null | grep -A1 'Name:' | grep 'Address:' | tail -1 | awk '{print $2}')
 fi
 
-# 4. Méthode dig (peu probable sur Synology mais on garde au cas où)
+# 4. Dig method (unlikely on Synology but we keep it just in case)
 if [ -z "$CURRENT_IP" ] && command -v dig >/dev/null 2>&1; then
     CURRENT_IP=$(dig +short $HOSTNAME)
 fi
 
-# 5. Méthode getent (disponible sur certains systèmes Linux)
+# 5. Getent method (available on some Linux systems)
 if [ -z "$CURRENT_IP" ] && command -v getent >/dev/null 2>&1; then
     CURRENT_IP=$(getent hosts $HOSTNAME | awk '{print $1}')
 fi
 
 if [ -z "$CURRENT_IP" ]; then
-    echo "Erreur: Impossible de résoudre le hostname $HOSTNAME avec aucune méthode"
+    echo "$(printf "$UPDATE_HOST_ERROR_RESOLVE" "$HOSTNAME")"
     exit 1
 fi
 
-echo "Adresse IP actuelle pour $HOSTNAME: $CURRENT_IP"
+echo "$(printf "$UPDATE_HOST_CURRENT_IP" "$HOSTNAME" "$CURRENT_IP")"
 
-# Créer le fichier d'historique s'il n'existe pas
+# Create the history file if it doesn't exist
 if [ ! -f "$IP_HISTORY_FILE" ]; then
-    echo "Création du fichier d'historique pour $HOSTNAME..."
+    echo "$(printf "$UPDATE_HOST_CREATE_HISTORY" "$HOSTNAME")"
     echo "# Historique des IPs pour $HOSTNAME" > "$IP_HISTORY_FILE"
     echo "# Format: DATE IP" >> "$IP_HISTORY_FILE"
     echo "LAST_IP=" >> "$IP_HISTORY_FILE"
 fi
 
-# Lire la dernière IP connue
+# Read the last known IP
 LAST_IP=$(grep -E "^LAST_IP=" "$IP_HISTORY_FILE" | cut -d'=' -f2)
 
-echo "Dernière IP connue pour $HOSTNAME: $LAST_IP"
-echo "(Le fichier d'historique est stocké dans $IP_HISTORY_FILE)"
+echo "$(printf "$UPDATE_HOST_LAST_IP" "$HOSTNAME" "$LAST_IP")"
+echo "$(printf "$UPDATE_HOST_HISTORY_STORED" "$IP_HISTORY_FILE")"
 
-# Si l'IP a changé
+# If the IP has changed
 if [ "$CURRENT_IP" != "$LAST_IP" ]; then
-    echo "L'adresse IP a changé de $LAST_IP à $CURRENT_IP"
+    echo "$(printf "$UPDATE_HOST_IP_CHANGED" "$LAST_IP" "$CURRENT_IP")"
     
-    # Si une IP précédente existe, la supprimer du firewall
+    # If a previous IP exists, remove it from the firewall
     if [ -n "$LAST_IP" ]; then
-        echo "Suppression de l'ancienne règle pour $HOSTNAME..."
+        echo "$(printf "$UPDATE_HOST_REMOVING_OLD" "$HOSTNAME")"
         "$SCRIPT_DIR/remove_firewall_ip.sh" "$HOSTNAME"
     fi
     
-    # Ajouter la nouvelle IP
-    echo "Ajout de la nouvelle IP $CURRENT_IP pour $HOSTNAME..."
+    # Add the new IP
+    echo "$(printf "$UPDATE_HOST_ADDING_NEW" "$CURRENT_IP" "$HOSTNAME")"
     "$SCRIPT_DIR/add_firewall_ip.sh" "$CURRENT_IP" "$HOSTNAME"
     
-    # Mettre à jour l'historique
+    # Update the history
     sed -i "s/^LAST_IP=.*/LAST_IP=$CURRENT_IP/" "$IP_HISTORY_FILE"
     echo "$(date +'%Y-%m-%d %H:%M:%S') $CURRENT_IP" >> "$IP_HISTORY_FILE"
     
-    echo "Mise à jour du firewall terminée avec succès"    
+    echo "$UPDATE_HOST_UPDATE_SUCCESS"    
 else
-    echo "L'adresse IP n'a pas changé, aucune action nécessaire"
+    echo "$UPDATE_HOST_NO_CHANGE"
 fi
